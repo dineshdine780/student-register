@@ -1,17 +1,36 @@
-
 require("dotenv").config();
 
 const express = require("express");
 const cors = require("cors");
 const connectDB = require("./config/db");
+
 const authRoutes = require("./routes/authRoutes");
 const scheduleRoutes = require("./routes/scheduleRoutes");
 
 const app = express();
 
-app.use(cors());
-app.use(express.json());
 
+const allowedOrigins = [
+  "http://localhost:3000",
+  process.env.STUDENT_REGISTER_URL,
+].filter(Boolean);
+
+
+app.use(
+  cors({
+    origin: function (origin, callback) {
+      if (!origin || allowedOrigins.includes(origin)) {
+        callback(null, true);
+      } else {
+        callback(new Error("Not allowed by CORS"));
+      }
+    },
+    methods: ["GET", "POST", "PUT", "DELETE"],
+    credentials: true,
+  })
+);
+
+app.use(express.json());
 
 connectDB();
 
@@ -19,9 +38,11 @@ connectDB();
 app.use("/auth", authRoutes);
 app.use("/schedules", scheduleRoutes);
 
+
 app.get("/", (req, res) => {
   res.send("Incliff Backend API is Running!");
 });
+
 
 const PORT = process.env.PORT || 5000;
 
