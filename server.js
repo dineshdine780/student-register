@@ -6,14 +6,17 @@ const connectDB = require("./config/db");
 
 const authRoutes = require("./routes/authRoutes");
 const scheduleRoutes = require("./routes/scheduleRoutes");
+const adminRoutes = require("./routes/adminRoutes");
 
 const app = express();
 
 
 const allowedOrigins = [
   "http://localhost:3000",
+  "http://localhost:5173",
   process.env.STUDENT_REGISTER_URL,
-].filter(Boolean);
+  process.env.REGISTER_ADMIN_URL,
+].filter(Boolean); 
 
 
 app.use(
@@ -37,7 +40,7 @@ connectDB();
 
 app.use("/auth", authRoutes);
 app.use("/schedules", scheduleRoutes);
-
+app.use("/admin", adminRoutes);
 
 app.get("/", (req, res) => {
   res.send("Incliff Backend API is Running!");

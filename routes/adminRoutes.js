@@ -1,0 +1,21 @@
+const express = require("express");
+const router = express.Router();
+
+const {
+  getDashboardStats,
+  getAllStudents,
+  updateStudent,
+  deleteStudent
+} = require("../controllers/adminController");
+
+const { verifyAdmin } = require("../middleware/adminMiddleware");
+
+router.get("/stats", verifyAdmin, getDashboardStats);
+
+router.get("/students", verifyAdmin, getAllStudents);
+
+router.put("/students/:id", verifyAdmin, updateStudent);
+
+router.delete("/students/:id", verifyAdmin, deleteStudent);
+
+module.exports = router;

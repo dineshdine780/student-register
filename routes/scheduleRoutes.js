@@ -1,14 +1,21 @@
-
 const express = require("express");
 const router = express.Router();
 
 const {
   getSchedules,
-  createSchedule
+  createSchedule,
+  updateSchedule,
+  deleteSchedule
 } = require("../controllers/scheduleController");
+
+const { verifyAdmin } = require("../middleware/adminMiddleware");
+
 
 router.get("/", getSchedules);
 
-router.post("/", createSchedule);
+
+router.post("/", verifyAdmin, createSchedule);
+router.put("/:id", verifyAdmin, updateSchedule);
+router.delete("/:id", verifyAdmin, deleteSchedule);
 
 module.exports = router;

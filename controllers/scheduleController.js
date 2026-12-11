@@ -56,3 +56,76 @@ exports.createSchedule = async (req, res) => {
     });
   }
 };
+
+
+// UPDATE SCHEDULE
+exports.updateSchedule = async (req, res) => {
+  try {
+    const {
+      batch1,
+      course1,
+      startdate,
+      enddate,
+      time,
+      instruct
+    } = req.body;
+
+    const schedule = await Schedule.findByIdAndUpdate(
+      req.params.id,
+      {
+        batch1,
+        course1,
+        startdate,
+        enddate,
+        time,
+        instruct
+      },
+      {
+        new: true,
+        runValidators: true
+      }
+    );
+
+    if (!schedule) {
+      return res.status(404).json({
+        message: "Batch not found"
+      });
+    }
+
+    res.status(200).json({
+      message: "Batch updated successfully",
+      schedule
+    });
+
+  } catch (error) {
+    console.error("Update Schedule Error:", error);
+
+    res.status(500).json({
+      message: "Failed to update batch"
+    });
+  }
+};
+
+// DELETE SCHEDULE
+exports.deleteSchedule = async (req, res) => {
+  try {
+    const schedule = await Schedule.findByIdAndDelete(req.params.id);
+
+    if (!schedule) {
+      return res.status(404).json({
+        message: "Batch not found"
+      });
+    }
+
+    res.status(200).json({
+      message: "Batch deleted successfully"
+    });
+
+  } catch (error) {
+    console.error("Delete Schedule Error:", error);
+
+    res.status(500).json({
+      message: "Failed to delete batch"
+    });
+  }
+};

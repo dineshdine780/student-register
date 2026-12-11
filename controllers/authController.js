@@ -106,10 +106,12 @@ exports.loginUser = async (req, res) => {
     );
 
     res.status(200).json({
-      message: "Login successful",
-      token,
-      name: user.name
-    });
+    message: "Login successful",
+    token,
+    name: user.name,
+    email: user.email,
+    role: user.role
+  });
 
   } catch (error) {
     console.error("Login Error:", error);
@@ -120,3 +122,61 @@ exports.loginUser = async (req, res) => {
   }
 };
 
+
+
+exports.adminLogin = async (req, res) => {
+  try {
+    const { email, password } = req.body;
+
+    if (!email || !password) {
+      return res.status(400).json({
+        message: "Please enter email and password"
+      });
+    }
+
+    const user = await User.findOne({
+      email: email.toLowerCase().trim()
+    });
+
+    if (!user) {
+      return res.status(401).json({
+        message: "Invalid email or password"
+      });
+    }
+
+    if (user.role !== "admin") {
+      return res.status(403).json({
+        message: "Access denied. Admin only."
+      });
+    }
+
+    const isMatch = await bcrypt.compare(password, user.password);
+
+    if (!isMatch) {
+      return res.status(401).json({
+        message: "Invalid email or password"
+      });
+    }
+
+    const token = jwt.sign(
+      { id: user._id },
+      process.env.JWT_SECRET,
+      { expiresIn: "1d" }
+    );
+
+    res.status(200).json({
+      message: "Admin login successful",
+      token,
+      name: user.name,
+      email: user.email,
+      role: user.role
+    });
+
+  } catch (error) {
+    console.error("Admin Login Error:", error);
+
+    res.status(500).json({
+      message: "Admin login failed"
+    });
+  }
+};
