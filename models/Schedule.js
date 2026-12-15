@@ -13,6 +13,26 @@ const scheduleSchema = new mongoose.Schema(
       required: true
     },
 
+    
+    courseId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Course",
+      default: null
+    },
+
+    
+    capacity: {
+      type: Number,
+      default: 30,
+      min: 1
+    },
+
+    enrolledCount: {
+  type: Number,
+  default: 0,
+  min: 0
+},
+
     startdate: {
       type: String,
       required: true
@@ -33,9 +53,7 @@ const scheduleSchema = new mongoose.Schema(
       required: true
     }
   },
-  {
-    timestamps: true
-  }
+  { timestamps: true }
 );
 
 module.exports = mongoose.model("Schedule", scheduleSchema);

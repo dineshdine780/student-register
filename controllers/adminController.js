@@ -1,5 +1,8 @@
+
 const User = require("../models/User");
 const Schedule = require("../models/Schedule");
+const Course = require("../models/Course");
+
 
 exports.getDashboardStats = async (req, res) => {
   try {
@@ -7,7 +10,7 @@ exports.getDashboardStats = async (req, res) => {
       role: "student"
     });
 
-    const totalBatches = await Schedule.distinct("batch");
+    const totalBatches = await Schedule.distinct("batch1");
 
     const totalSchedules = await Schedule.countDocuments();
 
@@ -15,6 +18,8 @@ exports.getDashboardStats = async (req, res) => {
       role: "student"
     })
       .select("-password")
+      .populate("courseId", "name")
+      .populate("batchId", "batch1 capacity enrolledCount")
       .sort({ createdAt: -1 })
       .limit(5);
 
@@ -37,12 +42,15 @@ exports.getDashboardStats = async (req, res) => {
 };
 
 
+
 exports.getAllStudents = async (req, res) => {
   try {
     const students = await User.find({
       role: "student"
     })
       .select("-password")
+      .populate("courseId", "name")
+      .populate("batchId", "batch1 capacity enrolledCount")
       .sort({ createdAt: -1 });
 
     res.status(200).json({
@@ -60,7 +68,156 @@ exports.getAllStudents = async (req, res) => {
 };
 
 
-// UPDATE STUDENT
+
+exports.assignStudent = async (req, res) => {
+  let reservedBatchId = null;
+
+  try {
+    const { courseId, batchId } = req.body;
+    const studentId = req.params.id;
+
+    if (!courseId || !batchId) {
+      return res.status(400).json({
+        success: false,
+        message: "Please select both course and batch."
+      });
+    }
+
+    
+    const student = await User.findOne({
+      _id: studentId,
+      role: "student"
+    });
+
+    if (!student) {
+      return res.status(404).json({
+        success: false,
+        message: "Student not found."
+      });
+    }
+
+    if (student.assignmentStatus === "approved") {
+      return res.status(400).json({
+        success: false,
+        message: "Student has already been assigned a batch."
+      });
+    }
+
+    
+    const course = await Course.findOne({
+      _id: courseId,
+      status: "active"
+    });
+
+    if (!course) {
+      return res.status(404).json({
+        success: false,
+        message: "Selected course not found or inactive."
+      });
+    }
+
+    
+    const batch = await Schedule.findOneAndUpdate(
+      {
+        _id: batchId,
+        courseId: course._id,
+        $expr: {
+          $lt: [
+            { $ifNull: ["$enrolledCount", 0] },
+            { $ifNull: ["$capacity", 30] }
+          ]
+        }
+      },
+      {
+        $inc: {
+          enrolledCount: 1
+        }
+      },
+      {
+        new: true
+      }
+    ).populate("courseId", "name");
+
+    if (!batch) {
+      return res.status(400).json({
+        success: false,
+        message: "Selected batch is full or does not belong to this course. Please select another batch."
+      });
+    }
+
+    reservedBatchId = batch._id;
+
+    
+    const updatedStudent = await User.findOneAndUpdate(
+      {
+        _id: studentId,
+        role: "student",
+        $or: [
+          { assignmentStatus: "pending" },
+          { assignmentStatus: { $exists: false } }
+        ]
+      },
+      {
+        $set: {
+          course: course.name,
+          batch: batch.batch1,
+          courseId: course._id,
+          batchId: batch._id,
+          assignmentStatus: "approved"
+        }
+      },
+      {
+        new: true,
+        runValidators: true
+      }
+    )
+      .select("-password")
+      .populate("courseId", "name")
+      .populate("batchId", "batch1 capacity enrolledCount");
+
+    if (!updatedStudent) {
+      
+      await Schedule.updateOne(
+        { _id: reservedBatchId, enrolledCount: { $gt: 0 } },
+        { $inc: { enrolledCount: -1 } }
+      );
+
+      reservedBatchId = null;
+
+      return res.status(409).json({
+        success: false,
+        message: "Student assignment has already been changed. Refresh and try again."
+      });
+    }
+
+    reservedBatchId = null;
+
+    res.status(200).json({
+      success: true,
+      message: "Student assigned and approved successfully.",
+      student: updatedStudent
+    });
+
+  } catch (error) {
+    
+    if (reservedBatchId) {
+      await Schedule.updateOne(
+        { _id: reservedBatchId, enrolledCount: { $gt: 0 } },
+        { $inc: { enrolledCount: -1 } }
+      );
+    }
+
+    console.error("Assign Student Error:", error);
+
+    res.status(500).json({
+      success: false,
+      message: error.message
+    });
+  }
+};
+
+
+
 exports.updateStudent = async (req, res) => {
   try {
     const {
@@ -68,8 +225,6 @@ exports.updateStudent = async (req, res) => {
       email,
       phone,
       gender,
-      course,
-      batch,
       college,
       command
     } = req.body;
@@ -86,7 +241,6 @@ exports.updateStudent = async (req, res) => {
       });
     }
 
-    // Check whether another user already uses this email
     if (email) {
       const existingUser = await User.findOne({
         email: email.toLowerCase().trim(),
@@ -105,8 +259,6 @@ exports.updateStudent = async (req, res) => {
     student.email = email?.toLowerCase().trim() ?? student.email;
     student.phone = phone ?? student.phone;
     student.gender = gender ?? student.gender;
-    student.course = course ?? student.course;
-    student.batch = batch ?? student.batch;
     student.college = college ?? student.college;
     student.command = command ?? student.command;
 
@@ -127,7 +279,7 @@ exports.updateStudent = async (req, res) => {
 };
 
 
-// DELETE STUDENT
+
 exports.deleteStudent = async (req, res) => {
   try {
     const student = await User.findOneAndDelete({
@@ -140,6 +292,19 @@ exports.deleteStudent = async (req, res) => {
         success: false,
         message: "Student not found."
       });
+    }
+
+    
+    if (student.assignmentStatus === "approved" && student.batchId) {
+      await Schedule.updateOne(
+        {
+          _id: student.batchId,
+          enrolledCount: { $gt: 0 }
+        },
+        {
+          $inc: { enrolledCount: -1 }
+        }
+      );
     }
 
     res.status(200).json({
