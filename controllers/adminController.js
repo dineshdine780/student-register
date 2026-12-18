@@ -319,3 +319,99 @@ exports.deleteStudent = async (req, res) => {
     });
   }
 };
+
+
+
+
+exports.setStudentFee = async (req, res) => {
+  try {
+    const { discount } = req.body;
+    const studentId = req.params.id;
+
+    // Validate discount
+    const discountAmount = Number(discount);
+
+    if (
+      discount === undefined ||
+      !Number.isFinite(discountAmount) ||
+      discountAmount < 0
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Please enter a valid discount amount."
+      });
+    }
+
+    // Find student
+    const student = await User.findOne({
+      _id: studentId,
+      role: "student"
+    });
+
+    if (!student) {
+      return res.status(404).json({
+        success: false,
+        message: "Student not found."
+      });
+    }
+
+    // Get assigned course or requested course
+    const selectedCourseId =
+      student.courseId || student.requestedCourseId;
+
+    if (!selectedCourseId) {
+      return res.status(400).json({
+        success: false,
+        message: "No course selected for this student."
+      });
+    }
+
+    // Find course
+    const course = await Course.findById(selectedCourseId);
+
+    if (!course) {
+      return res.status(404).json({
+        success: false,
+        message: "Course not found."
+      });
+    }
+
+    // Keep previously fixed course fee
+    const originalFee = student.courseFee ?? course.fee;
+
+    if (discountAmount > originalFee) {
+      return res.status(400).json({
+        success: false,
+        message: "Discount cannot be greater than course fee."
+      });
+    }
+
+    // Calculate final fee
+    const finalFee = originalFee - discountAmount;
+
+    // Save student fee details
+    student.courseFee = originalFee;
+    student.discount = discountAmount;
+    student.finalFee = finalFee;
+
+    await student.save();
+
+    res.status(200).json({
+      success: true,
+      message: "Student fee updated successfully.",
+      feeDetails: {
+        courseFee: student.courseFee,
+        discount: student.discount,
+        finalFee: student.finalFee
+      }
+    });
+
+  } catch (error) {
+    console.error("Set Student Fee Error:", error);
+
+    res.status(500).json({
+      success: false,
+      message: error.message
+    });
+  }
+};

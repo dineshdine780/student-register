@@ -32,7 +32,6 @@ const userSchema = new mongoose.Schema(
       trim: true
     },
 
-    
     course: {
       type: String,
       default: ""
@@ -43,7 +42,6 @@ const userSchema = new mongoose.Schema(
       default: ""
     },
 
-  
     courseId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Course",
@@ -62,13 +60,32 @@ const userSchema = new mongoose.Schema(
       default: "pending"
     },
 
+    requestedCourseId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Course",
+      default: null
+    },
 
-requestedCourseId: {
-  type: mongoose.Schema.Types.ObjectId,
-  ref: "Course",
-  default: null
-},
 
+    courseFee: {
+     type: Number,
+     default: null,
+     min: 0
+    },
+
+    // Student-specific discount
+    discount: {
+      type: Number,
+      default: 0,
+      min: 0
+    },
+
+    // Final course fee fixed for this student
+    finalFee: {
+      type: Number,
+      default: 0,
+      min: 0
+    },
 
     college: {
       type: String,

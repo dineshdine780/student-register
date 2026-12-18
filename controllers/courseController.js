@@ -1,6 +1,7 @@
+
 const Course = require("../models/Course");
 
-
+// GET ALL COURSES
 const getCourses = async (req, res) => {
   try {
     const courses = await Course.find().sort({ createdAt: -1 });
@@ -14,14 +15,32 @@ const getCourses = async (req, res) => {
   }
 };
 
-
+// CREATE COURSE
 const createCourse = async (req, res) => {
   try {
-    const { name, description, duration } = req.body;
+    const {
+      name,
+      description,
+      duration,
+      fee
+    } = req.body;
+
+    const courseFee = Number(fee);
 
     if (!name || !duration) {
       return res.status(400).json({
         message: "Course name and duration are required"
+      });
+    }
+
+    if (
+      fee === undefined ||
+      fee === "" ||
+      !Number.isFinite(courseFee) ||
+      courseFee < 0
+    ) {
+      return res.status(400).json({
+        message: "Please enter a valid course fee"
       });
     }
 
@@ -38,13 +57,15 @@ const createCourse = async (req, res) => {
     const course = await Course.create({
       name,
       description,
-      duration
+      duration,
+      fee: courseFee
     });
 
     res.status(201).json({
       message: "Course created successfully",
       course
     });
+
   } catch (error) {
     res.status(500).json({
       message: "Failed to create course",
@@ -53,15 +74,43 @@ const createCourse = async (req, res) => {
   }
 };
 
-
+// UPDATE COURSE
 const updateCourse = async (req, res) => {
   try {
-    const { name, description, duration, status } = req.body;
+    const {
+      name,
+      description,
+      duration,
+      status,
+      fee
+    } = req.body;
+
+    const courseFee = Number(fee);
+
+    if (
+      fee === undefined ||
+      fee === "" ||
+      !Number.isFinite(courseFee) ||
+      courseFee < 0
+    ) {
+      return res.status(400).json({
+        message: "Please enter a valid course fee"
+      });
+    }
 
     const course = await Course.findByIdAndUpdate(
       req.params.id,
-      { name, description, duration, status },
-      { new: true, runValidators: true }
+      {
+        name,
+        description,
+        duration,
+        status,
+        fee: courseFee
+      },
+      {
+        returnDocument: "after",
+        runValidators: true
+      }
     );
 
     if (!course) {
@@ -74,6 +123,7 @@ const updateCourse = async (req, res) => {
       message: "Course updated successfully",
       course
     });
+
   } catch (error) {
     res.status(500).json({
       message: "Failed to update course",
@@ -82,7 +132,7 @@ const updateCourse = async (req, res) => {
   }
 };
 
-
+// DELETE COURSE
 const deleteCourse = async (req, res) => {
   try {
     const course = await Course.findById(req.params.id);
@@ -98,6 +148,7 @@ const deleteCourse = async (req, res) => {
     res.status(200).json({
       message: "Course deleted successfully"
     });
+
   } catch (error) {
     res.status(500).json({
       message: "Failed to delete course",

@@ -20,6 +20,14 @@ const courseSchema = new mongoose.Schema(
       required: true
     },
 
+    
+    fee: {
+      type: Number,
+      required: true,
+      default: 0,
+      min: 0
+    },
+
     status: {
       type: String,
       enum: ["active", "inactive"],
