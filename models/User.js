@@ -73,14 +73,14 @@ const userSchema = new mongoose.Schema(
      min: 0
     },
 
-    // Student-specific discount
+    
     discount: {
       type: Number,
       default: 0,
       min: 0
     },
 
-    // Final course fee fixed for this student
+    
     finalFee: {
       type: Number,
       default: 0,

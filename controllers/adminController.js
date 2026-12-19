@@ -2,6 +2,8 @@
 const User = require("../models/User");
 const Schedule = require("../models/Schedule");
 const Course = require("../models/Course");
+const Enrollment = require("../models/Enrollment");
+const Payment = require("../models/Payment");
 
 
 exports.getDashboardStats = async (req, res) => {
@@ -69,8 +71,10 @@ exports.getAllStudents = async (req, res) => {
 
 
 
+
 exports.assignStudent = async (req, res) => {
   let reservedBatchId = null;
+  let createdEnrollmentId = null;
 
   try {
     const { courseId, batchId } = req.body;
@@ -83,7 +87,7 @@ exports.assignStudent = async (req, res) => {
       });
     }
 
-    
+    // 1. Find student
     const student = await User.findOne({
       _id: studentId,
       role: "student"
@@ -96,14 +100,20 @@ exports.assignStudent = async (req, res) => {
       });
     }
 
-    if (student.assignmentStatus === "approved") {
-      return res.status(400).json({
+    // 2. Check whether this student is already enrolled in this batch
+    const existingEnrollment = await Enrollment.findOne({
+      studentId,
+      batchId
+    });
+
+    if (existingEnrollment) {
+      return res.status(409).json({
         success: false,
-        message: "Student has already been assigned a batch."
+        message: "Student is already enrolled in this batch."
       });
     }
 
-    
+    // 3. Find active course
     const course = await Course.findOne({
       _id: courseId,
       status: "active"
@@ -116,7 +126,7 @@ exports.assignStudent = async (req, res) => {
       });
     }
 
-    
+    // 4. Reserve batch seat
     const batch = await Schedule.findOneAndUpdate(
       {
         _id: batchId,
@@ -136,80 +146,90 @@ exports.assignStudent = async (req, res) => {
       {
         new: true
       }
-    ).populate("courseId", "name");
+    );
 
     if (!batch) {
       return res.status(400).json({
         success: false,
-        message: "Selected batch is full or does not belong to this course. Please select another batch."
+        message: "Selected batch is full or does not belong to this course."
       });
     }
 
     reservedBatchId = batch._id;
 
-    
-    const updatedStudent = await User.findOneAndUpdate(
-      {
-        _id: studentId,
-        role: "student",
-        $or: [
-          { assignmentStatus: "pending" },
-          { assignmentStatus: { $exists: false } }
-        ]
-      },
-      {
-        $set: {
-          course: course.name,
-          batch: batch.batch1,
-          courseId: course._id,
-          batchId: batch._id,
-          assignmentStatus: "approved"
-        }
-      },
-      {
-        new: true,
-        runValidators: true
-      }
+    // 5. Create separate enrollment
+    const enrollment = await Enrollment.create({
+      studentId: student._id,
+      courseId: course._id,
+      batchId: batch._id,
+
+      courseFee: course.fee,
+      discount: 0,
+      finalFee: course.fee,
+
+      status: "active",
+      joinedDate: new Date()
+    });
+
+    createdEnrollmentId = enrollment._id;
+
+    // 6. Update legacy student fields for existing frontend compatibility
+    student.course = course.name;
+    student.batch = batch.batch1;
+    student.courseId = course._id;
+    student.batchId = batch._id;
+    student.assignmentStatus = "approved";
+
+    await student.save();
+
+    // 7. Populate enrollment details
+    const populatedEnrollment = await Enrollment.findById(
+      enrollment._id
     )
-      .select("-password")
-      .populate("courseId", "name")
-      .populate("batchId", "batch1 capacity enrolledCount");
+      .populate("courseId", "name fee")
+      .populate("batchId", "batch1 capacity enrolledCount")
+      .populate("studentId", "name email phone");
 
-    if (!updatedStudent) {
-      
-      await Schedule.updateOne(
-        { _id: reservedBatchId, enrolledCount: { $gt: 0 } },
-        { $inc: { enrolledCount: -1 } }
-      );
-
-      reservedBatchId = null;
-
-      return res.status(409).json({
-        success: false,
-        message: "Student assignment has already been changed. Refresh and try again."
-      });
-    }
-
+    // Successfully completed
     reservedBatchId = null;
+    createdEnrollmentId = null;
 
-    res.status(200).json({
+    return res.status(200).json({
       success: true,
-      message: "Student assigned and approved successfully.",
-      student: updatedStudent
+      message: "Student enrolled successfully.",
+      enrollment: populatedEnrollment
     });
 
   } catch (error) {
-    
+
+    // Rollback enrollment if something fails
+    if (createdEnrollmentId) {
+      await Enrollment.findByIdAndDelete(createdEnrollmentId);
+    }
+
+    // Release reserved batch seat
     if (reservedBatchId) {
       await Schedule.updateOne(
-        { _id: reservedBatchId, enrolledCount: { $gt: 0 } },
-        { $inc: { enrolledCount: -1 } }
+        {
+          _id: reservedBatchId,
+          enrolledCount: { $gt: 0 }
+        },
+        {
+          $inc: { enrolledCount: -1 }
+        }
       );
     }
 
     console.error("Assign Student Error:", error);
 
-    res.status(500).json({
+    if (error.code === 11000) {
+      return res.status(409).json({
+        success: false,
+        message: "Student is already enrolled in this batch."
+      });
+    }
+
+    return res.status(500).json({
       success: false,
       message: error.message
     });
@@ -323,16 +343,17 @@ exports.deleteStudent = async (req, res) => {
 
 
 
-exports.setStudentFee = async (req, res) => {
+
+exports.setEnrollmentFee = async (req, res) => {
   try {
     const { discount } = req.body;
-    const studentId = req.params.id;
+    const enrollmentId = req.params.id;
 
-    // Validate discount
     const discountAmount = Number(discount);
 
     if (
       discount === undefined ||
+      discount === "" ||
       !Number.isFinite(discountAmount) ||
       discountAmount < 0
     ) {
@@ -342,42 +363,17 @@ exports.setStudentFee = async (req, res) => {
       });
     }
 
-    // Find student
-    const student = await User.findOne({
-      _id: studentId,
-      role: "student"
-    });
+    // Find enrollment
+    const enrollment = await Enrollment.findById(enrollmentId);
 
-    if (!student) {
+    if (!enrollment) {
       return res.status(404).json({
         success: false,
-        message: "Student not found."
+        message: "Enrollment not found."
       });
     }
 
-    // Get assigned course or requested course
-    const selectedCourseId =
-      student.courseId || student.requestedCourseId;
-
-    if (!selectedCourseId) {
-      return res.status(400).json({
-        success: false,
-        message: "No course selected for this student."
-      });
-    }
-
-    // Find course
-    const course = await Course.findById(selectedCourseId);
-
-    if (!course) {
-      return res.status(404).json({
-        success: false,
-        message: "Course not found."
-      });
-    }
-
-    // Keep previously fixed course fee
-    const originalFee = student.courseFee ?? course.fee;
+    const originalFee = Number(enrollment.courseFee);
 
     if (discountAmount > originalFee) {
       return res.status(400).json({
@@ -386,28 +382,229 @@ exports.setStudentFee = async (req, res) => {
       });
     }
 
-    // Calculate final fee
     const finalFee = originalFee - discountAmount;
 
-    // Save student fee details
-    student.courseFee = originalFee;
-    student.discount = discountAmount;
-    student.finalFee = finalFee;
+    // Check already paid amount
+    const paidPayments = await Payment.aggregate([
+      {
+        $match: {
+          enrollmentId: enrollment._id
+        }
+      },
+      {
+        $group: {
+          _id: null,
+          totalPaid: { $sum: "$amount" }
+        }
+      }
+    ]);
 
-    await student.save();
+    const totalPaid = paidPayments[0]?.totalPaid || 0;
+
+    if (finalFee < totalPaid) {
+      return res.status(400).json({
+        success: false,
+        message: "Final fee cannot be less than the amount already paid."
+      });
+    }
+
+    // Update enrollment fee
+    enrollment.discount = discountAmount;
+    enrollment.finalFee = finalFee;
+
+    await enrollment.save();
 
     res.status(200).json({
       success: true,
-      message: "Student fee updated successfully.",
+      message: "Enrollment fee updated successfully.",
       feeDetails: {
-        courseFee: student.courseFee,
-        discount: student.discount,
-        finalFee: student.finalFee
+        courseFee: enrollment.courseFee,
+        discount: enrollment.discount,
+        finalFee: enrollment.finalFee,
+        totalPaid,
+        balance: finalFee - totalPaid
       }
     });
 
   } catch (error) {
-    console.error("Set Student Fee Error:", error);
+    console.error("Set Enrollment Fee Error:", error);
+
+    res.status(500).json({
+      success: false,
+      message: error.message
+    });
+  }
+};
+
+
+
+exports.getStudentEnrollmentHistory = async (req, res) => {
+  try {
+    const studentId = req.params.id;
+
+    const student = await User.findOne({
+      _id: studentId,
+      role: "student"
+    }).select("name email");
+
+    if (!student) {
+      return res.status(404).json({
+        success: false,
+        message: "Student not found."
+      });
+    }
+
+    const enrollments = await Enrollment.find({
+      studentId
+    })
+      .populate("courseId", "name fee")
+      .populate("batchId", "batch1 startdate enddate time")
+      .sort({ joinedDate: -1 });
+
+    res.status(200).json({
+      success: true,
+      student,
+      count: enrollments.length,
+      enrollments
+    });
+
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: error.message
+    });
+  }
+};
+
+
+exports.getAllBatches = async (req, res) => {
+  try {
+    const batches = await Schedule.find()
+      .populate("courseId", "name fee")
+      .sort({ createdAt: -1 });
+
+    res.status(200).json({
+      success: true,
+      count: batches.length,
+      batches
+    });
+
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: error.message
+    });
+  }
+};
+
+
+
+exports.getBatchStudents = async (req, res) => {
+  try {
+    const batchId = req.params.id;
+
+    // Find batch
+    const batch = await Schedule.findById(batchId)
+      .populate("courseId", "name fee");
+
+    if (!batch) {
+      return res.status(404).json({
+        success: false,
+        message: "Batch not found."
+      });
+    }
+
+    // Get batch enrollments
+    const enrollments = await Enrollment.find({
+      batchId,
+      status: { $ne: "cancelled" }
+    })
+      .populate("studentId", "name email phone")
+      .populate("courseId", "name fee")
+      .sort({ joinedDate: -1 });
+
+    // Get payment totals for each enrollment
+    const paymentSummary = await Payment.aggregate([
+      {
+        $match: {
+          batchId: batch._id
+        }
+      },
+      {
+        $group: {
+          _id: "$enrollmentId",
+          totalPaid: {
+            $sum: "$amount"
+          }
+        }
+      }
+    ]);
+
+    // Convert payment totals into a lookup object
+    const paymentMap = {};
+
+    paymentSummary.forEach((payment) => {
+      paymentMap[payment._id.toString()] =
+        payment.totalPaid;
+    });
+
+    // Add individual payment details
+    const studentDetails = enrollments.map((enrollment) => {
+      const totalPaid =
+        paymentMap[enrollment._id.toString()] || 0;
+
+      const finalFee = Number(enrollment.finalFee);
+
+      const balance = Math.max(0, finalFee - totalPaid);
+
+      return {
+        enrollment,
+        courseFee: enrollment.courseFee,
+        discount: enrollment.discount,
+        finalFee,
+        totalPaid,
+        balance,
+
+        paymentStatus:
+          balance === 0
+            ? "Paid"
+            : totalPaid > 0
+            ? "Partial"
+            : "Pending"
+      };
+    });
+
+    // Batch totals
+    const totalExpectedFees = studentDetails.reduce(
+      (total, student) => total + student.finalFee,
+      0
+    );
+
+    const totalCollected = studentDetails.reduce(
+      (total, student) => total + student.totalPaid,
+      0
+    );
+
+    const outstandingBalance =
+      totalExpectedFees - totalCollected;
+
+    res.status(200).json({
+      success: true,
+
+      batch,
+
+      summary: {
+        totalStudents: studentDetails.length,
+        totalExpectedFees,
+        totalCollected,
+        outstandingBalance
+      },
+
+      students: studentDetails
+    });
+
+  } catch (error) {
+    console.error("Get Batch Students Error:", error);
 
     res.status(500).json({
       success: false,

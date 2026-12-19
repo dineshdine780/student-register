@@ -19,7 +19,7 @@ const scheduleSchema = new mongoose.Schema(
       ref: "Course",
       default: null
     },
-
+    
     
     capacity: {
       type: Number,

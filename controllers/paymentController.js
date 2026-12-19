@@ -1,12 +1,18 @@
 
 const Payment = require("../models/Payment");
-const User = require("../models/User");
+const Enrollment = require("../models/Enrollment");
 
-// ADD STUDENT PAYMENT
+// ADD PAYMENT TO A SPECIFIC ENROLLMENT
 exports.addPayment = async (req, res) => {
   try {
-    const { amount, paymentMethod, paymentDate, remarks } = req.body;
-    const studentId = req.params.id;
+    const {
+      amount,
+      paymentMethod,
+      paymentDate,
+      remarks
+    } = req.body;
+
+    const enrollmentId = req.params.id;
 
     const paymentAmount = Number(amount);
 
@@ -22,40 +28,40 @@ exports.addPayment = async (req, res) => {
       });
     }
 
-    if (
-      !["Cash", "UPI", "Bank Transfer"].includes(paymentMethod)
-    ) {
+    if (!["Cash", "UPI", "Bank Transfer"].includes(paymentMethod)) {
       return res.status(400).json({
         success: false,
         message: "Please select a valid payment method."
       });
     }
 
-    const student = await User.findOne({
-      _id: studentId,
-      role: "student"
-    });
+    // Find enrollment
+    const enrollment = await Enrollment.findById(enrollmentId)
+      .populate("studentId", "name email")
+      .populate("courseId", "name")
+      .populate("batchId", "batch1");
 
-    if (!student) {
+    if (!enrollment) {
       return res.status(404).json({
         success: false,
-        message: "Student not found."
+        message: "Enrollment not found."
       });
     }
 
-    if (student.courseFee == null || student.finalFee == null) {
+    if (enrollment.status !== "active") {
       return res.status(400).json({
         success: false,
-        message: "Please set the student's course fee first."
+        message: "Payment is allowed only for active enrollments."
       });
     }
 
-    const finalFee = Number(student.finalFee);
+    const finalFee = Number(enrollment.finalFee);
 
+    // Get payments for this enrollment only
     const paidPayments = await Payment.aggregate([
       {
         $match: {
-          studentId: student._id
+          enrollmentId: enrollment._id
         }
       },
       {
@@ -72,7 +78,7 @@ exports.addPayment = async (req, res) => {
     if (balance <= 0) {
       return res.status(400).json({
         success: false,
-        message: "This student's fee is already fully paid."
+        message: "This enrollment fee is already fully paid."
       });
     }
 
@@ -83,8 +89,11 @@ exports.addPayment = async (req, res) => {
       });
     }
 
+    // Create payment
     const payment = await Payment.create({
-      studentId: student._id,
+      studentId: enrollment.studentId._id,
+      enrollmentId: enrollment._id,
+      batchId: enrollment.batchId._id,
       amount: paymentAmount,
       paymentMethod,
       paymentDate: paymentDate || new Date(),
@@ -99,17 +108,17 @@ exports.addPayment = async (req, res) => {
       message: "Payment recorded successfully.",
       payment,
       summary: {
-        originalFee: student.courseFee,
-        discount: student.discount,
+        course: enrollment.courseId.name,
+        batch: enrollment.batchId.batch1,
+        courseFee: enrollment.courseFee,
+        discount: enrollment.discount,
         finalFee,
         totalPaid: updatedTotalPaid,
         balance: updatedBalance,
         paymentStatus:
           updatedBalance === 0
             ? "Paid"
-            : updatedTotalPaid > 0
-            ? "Partial"
-            : "Pending"
+            : "Partial"
       }
     });
 
@@ -124,47 +133,56 @@ exports.addPayment = async (req, res) => {
 };
 
 
-// GET STUDENT PAYMENT HISTORY
+// GET PAYMENT HISTORY FOR ONE ENROLLMENT
 exports.getStudentPayments = async (req, res) => {
   try {
-    const studentId = req.params.id;
+    const enrollmentId = req.params.id;
 
-    const student = await User.findOne({
-      _id: studentId,
-      role: "student"
-    }).select("-password");
+    const enrollment = await Enrollment.findById(enrollmentId)
+      .populate("studentId", "name email")
+      .populate("courseId", "name")
+      .populate("batchId", "batch1");
 
-    if (!student) {
+    if (!enrollment) {
       return res.status(404).json({
         success: false,
-        message: "Student not found."
+        message: "Enrollment not found."
       });
     }
 
     const payments = await Payment.find({
-      studentId: student._id
-    }).sort({ paymentDate: -1, createdAt: -1 });
+      enrollmentId: enrollment._id
+    }).sort({
+      paymentDate: -1,
+      createdAt: -1
+    });
 
     const totalPaid = payments.reduce(
       (total, payment) => total + payment.amount,
       0
     );
 
-    const finalFee = Number(student.finalFee || 0);
+    const finalFee = Number(enrollment.finalFee);
     const balance = Math.max(0, finalFee - totalPaid);
 
     res.status(200).json({
       success: true,
 
-      student: {
-        _id: student._id,
-        name: student.name,
-        email: student.email
+      enrollment: {
+        _id: enrollment._id,
+        student: enrollment.studentId,
+        course: enrollment.courseId,
+        batch: enrollment.batchId,
+        courseFee: enrollment.courseFee,
+        discount: enrollment.discount,
+        finalFee,
+        joinedDate: enrollment.joinedDate,
+        status: enrollment.status
       },
 
       feeDetails: {
-        courseFee: student.courseFee || 0,
-        discount: student.discount || 0,
+        courseFee: enrollment.courseFee,
+        discount: enrollment.discount,
         finalFee,
         totalPaid,
         balance,

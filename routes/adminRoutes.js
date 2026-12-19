@@ -8,7 +8,10 @@ const {
   assignStudent,
   updateStudent,
   deleteStudent,
-  setStudentFee
+  setEnrollmentFee,
+  getStudentEnrollmentHistory,
+  getAllBatches,
+  getBatchStudents
 } = require("../controllers/adminController");
 
 const { verifyAdmin } = require("../middleware/adminMiddleware");
@@ -21,8 +24,14 @@ router.put("/students/:id/assign", verifyAdmin, assignStudent);
 
 router.put("/students/:id", verifyAdmin, updateStudent);
 
-router.put("/students/:id/fee", verifyAdmin, setStudentFee);
+router.put("/enrollments/:id/fee", verifyAdmin, setEnrollmentFee);
 
 router.delete("/students/:id", verifyAdmin, deleteStudent);
+
+router.get("/students/:id/enrollments", verifyAdmin, getStudentEnrollmentHistory);
+
+router.get("/batches", verifyAdmin, getAllBatches);
+
+router.get("/batches/:id/students", verifyAdmin, getBatchStudents);
 
 module.exports = router;

@@ -9,6 +9,18 @@ const paymentSchema = new mongoose.Schema(
       required: true
     },
 
+    enrollmentId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Enrollment",
+      required: true
+    },
+
+    batchId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Schedule",
+      required: true
+    },
+
     amount: {
       type: Number,
       required: true,
@@ -37,5 +49,9 @@ const paymentSchema = new mongoose.Schema(
     timestamps: true
   }
 );
+
+// Faster payment lookup by enrollment and batch
+paymentSchema.index({ enrollmentId: 1, paymentDate: -1 });
+paymentSchema.index({ batchId: 1 });
 
 module.exports = mongoose.model("Payment", paymentSchema);
