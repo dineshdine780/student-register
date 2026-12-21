@@ -612,3 +612,369 @@ exports.getBatchStudents = async (req, res) => {
     });
   }
 };
+
+
+
+
+
+exports.moveStudentToBatch = async (req, res) => {
+  let reservedNewBatchId = null;
+  let oldBatchId = null;
+  let enrollmentId = null;
+
+  let enrollmentUpdated = false;
+  let paymentsUpdated = false;
+  let oldSeatReleased = false;
+
+  let legacyStudentUpdated = false;
+  let oldLegacyBatchId = null;
+  let oldLegacyBatch = null;
+
+  try {
+    const { enrollmentId: inputEnrollmentId, newBatchId } = req.body;
+    enrollmentId = inputEnrollmentId;
+
+    if (!enrollmentId || !newBatchId) {
+      return res.status(400).json({
+        success: false,
+        message: "Enrollment and new batch are required."
+      });
+    }
+
+    const enrollment = await Enrollment.findById(enrollmentId);
+
+    if (!enrollment || enrollment.status !== "active") {
+      return res.status(404).json({
+        success: false,
+        message: "Active enrollment not found."
+      });
+    }
+
+    oldBatchId = enrollment.batchId;
+
+    if (oldBatchId.toString() === newBatchId.toString()) {
+      return res.status(400).json({
+        success: false,
+        message: "Student is already in this batch."
+      });
+    }
+
+    const duplicate = await Enrollment.findOne({
+      studentId: enrollment.studentId,
+      batchId: newBatchId
+    });
+
+    if (duplicate) {
+      return res.status(409).json({
+        success: false,
+        message: "Student already has an enrollment record in this batch."
+      });
+    }
+
+    
+    const newBatch = await Schedule.findOneAndUpdate(
+      {
+        _id: newBatchId,
+        courseId: enrollment.courseId,
+        $expr: {
+          $lt: [
+            { $ifNull: ["$enrolledCount", 0] },
+            { $ifNull: ["$capacity", 30] }
+          ]
+        }
+      },
+      {
+        $inc: { enrolledCount: 1 }
+      },
+      { new: true }
+    );
+
+    if (!newBatch) {
+      return res.status(400).json({
+        success: false,
+        message: "New batch is full or does not belong to the same course."
+      });
+    }
+
+    reservedNewBatchId = newBatch._id;
+
+    
+    enrollment.batchId = newBatch._id;
+    await enrollment.save();
+
+    enrollmentUpdated = true;
+
+    
+    await Payment.updateMany(
+      { enrollmentId: enrollment._id },
+      { $set: { batchId: newBatch._id } }
+    );
+
+    paymentsUpdated = true;
+
+    
+    const oldBatchUpdate = await Schedule.updateOne(
+      {
+        _id: oldBatchId,
+        enrolledCount: { $gt: 0 }
+      },
+      {
+        $inc: { enrolledCount: -1 }
+      }
+    );
+
+    if (oldBatchUpdate.modifiedCount === 0) {
+      throw new Error("Unable to release the old batch seat.");
+    }
+
+    oldSeatReleased = true;
+
+    
+    const student = await User.findById(enrollment.studentId);
+
+    if (
+      student &&
+      student.batchId?.toString() === oldBatchId.toString()
+    ) {
+      oldLegacyBatchId = student.batchId;
+      oldLegacyBatch = student.batch;
+
+      student.batchId = newBatch._id;
+      student.batch = newBatch.batch1;
+
+      await student.save();
+      legacyStudentUpdated = true;
+    }
+
+    const updatedEnrollment = await Enrollment.findById(enrollment._id)
+      .populate("studentId", "name email phone")
+      .populate("courseId", "name fee")
+      .populate("batchId", "batch1 capacity enrolledCount");
+
+    
+    reservedNewBatchId = null;
+
+    return res.status(200).json({
+      success: true,
+      message: "Student moved to the new batch successfully.",
+      enrollment: updatedEnrollment
+    });
+
+  } catch (error) {
+    console.error("Move Student Error:", error);
+
+    
+    if (legacyStudentUpdated) {
+      try {
+        await User.findByIdAndUpdate(
+          (await Enrollment.findById(enrollmentId)).studentId,
+          {
+            $set: {
+              batchId: oldLegacyBatchId,
+              batch: oldLegacyBatch
+            }
+          }
+        );
+      } catch (rollbackError) {
+        console.error("Legacy Student Rollback Error:", rollbackError);
+      }
+    }
+
+    
+    if (oldSeatReleased && oldBatchId) {
+      try {
+        await Schedule.updateOne(
+          { _id: oldBatchId },
+          { $inc: { enrolledCount: 1 } }
+        );
+      } catch (rollbackError) {
+        console.error("Old Batch Seat Rollback Error:", rollbackError);
+      }
+    }
+
+    
+    if (paymentsUpdated && oldBatchId) {
+      try {
+        await Payment.updateMany(
+          { enrollmentId },
+          { $set: { batchId: oldBatchId } }
+        );
+      } catch (rollbackError) {
+        console.error("Payment Rollback Error:", rollbackError);
+      }
+    }
+
+    
+    if (enrollmentUpdated && oldBatchId) {
+      try {
+        await Enrollment.findByIdAndUpdate(
+          enrollmentId,
+          { $set: { batchId: oldBatchId } }
+        );
+      } catch (rollbackError) {
+        console.error("Enrollment Rollback Error:", rollbackError);
+      }
+    }
+
+    
+    if (reservedNewBatchId) {
+      try {
+        await Schedule.updateOne(
+          {
+            _id: reservedNewBatchId,
+            enrolledCount: { $gt: 0 }
+          },
+          { $inc: { enrolledCount: -1 } }
+        );
+      } catch (rollbackError) {
+        console.error("New Batch Seat Rollback Error:", rollbackError);
+      }
+    }
+
+    return res.status(500).json({
+      success: false,
+      message: error.message || "Unable to move student."
+    });
+  }
+};
+
+
+exports.removeStudentFromBatch = async (req, res) => {
+  let enrollmentId = null;
+  let batchId = null;
+
+  let seatReleased = false;
+  let enrollmentCancelled = false;
+  let legacyStudentUpdated = false;
+
+  let oldLegacyBatchId = null;
+  let oldLegacyBatch = null;
+
+  try {
+    ({ enrollmentId } = req.body);
+
+    if (!enrollmentId) {
+      return res.status(400).json({
+        success: false,
+        message: "Enrollment ID is required."
+      });
+    }
+
+    const enrollment = await Enrollment.findOne({
+      _id: enrollmentId,
+      status: "active"
+    });
+
+    if (!enrollment) {
+      return res.status(404).json({
+        success: false,
+        message: "Active enrollment not found."
+      });
+    }
+
+    batchId = enrollment.batchId;
+
+    
+    const seatUpdate = await Schedule.updateOne(
+      {
+        _id: batchId,
+        enrolledCount: { $gt: 0 }
+      },
+      {
+        $inc: { enrolledCount: -1 }
+      }
+    );
+
+    if (seatUpdate.modifiedCount === 0) {
+      throw new Error("Unable to update batch seat count.");
+    }
+
+    seatReleased = true;
+
+    
+    const cancelledEnrollment = await Enrollment.findOneAndUpdate(
+      {
+        _id: enrollmentId,
+        status: "active"
+      },
+      {
+        $set: { status: "cancelled" }
+      },
+      { new: true }
+    );
+
+    if (!cancelledEnrollment) {
+      throw new Error("Unable to cancel this enrollment.");
+    }
+
+    enrollmentCancelled = true;
+
+    
+    const student = await User.findById(enrollment.studentId);
+
+    if (student && student.batchId?.toString() === batchId.toString()) {
+      oldLegacyBatchId = student.batchId;
+      oldLegacyBatch = student.batch;
+
+      student.batchId = null;
+      student.batch = "";
+
+      await student.save();
+      legacyStudentUpdated = true;
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Student removed from this batch successfully."
+    });
+
+  } catch (error) {
+    console.error("Remove Student Error:", error);
+
+    
+    if (legacyStudentUpdated) {
+      try {
+        const enrollment = await Enrollment.findById(enrollmentId);
+
+        if (enrollment) {
+          await User.findByIdAndUpdate(enrollment.studentId, {
+            $set: {
+              batchId: oldLegacyBatchId,
+              batch: oldLegacyBatch
+            }
+          });
+        }
+      } catch (rollbackError) {
+        console.error("Legacy Student Rollback Error:", rollbackError);
+      }
+    }
+
+    
+    if (enrollmentCancelled) {
+      try {
+        await Enrollment.findByIdAndUpdate(
+          enrollmentId,
+          { $set: { status: "active" } }
+        );
+      } catch (rollbackError) {
+        console.error("Enrollment Rollback Error:", rollbackError);
+      }
+    }
+
+    if (seatReleased) {
+      try {
+        await Schedule.updateOne(
+          { _id: batchId },
+          { $inc: { enrolledCount: 1 } }
+        );
+      } catch (rollbackError) {
+        console.error("Batch Seat Rollback Error:", rollbackError);
+      }
+    }
+
+    return res.status(500).json({
+      success: false,
+      message: error.message || "Unable to remove student."
+    });
+  }  
+}; 

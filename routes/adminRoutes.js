@@ -11,7 +11,9 @@ const {
   setEnrollmentFee,
   getStudentEnrollmentHistory,
   getAllBatches,
-  getBatchStudents
+  getBatchStudents,
+  moveStudentToBatch,
+  removeStudentFromBatch
 } = require("../controllers/adminController");
 
 const { verifyAdmin } = require("../middleware/adminMiddleware");
@@ -34,4 +36,10 @@ router.get("/batches", verifyAdmin, getAllBatches);
 
 router.get("/batches/:id/students", verifyAdmin, getBatchStudents);
 
+router.put("/enrollments/move", verifyAdmin, moveStudentToBatch);
+
+router.put("/enrollments/remove", verifyAdmin, removeStudentFromBatch);
+
 module.exports = router;
+
+
