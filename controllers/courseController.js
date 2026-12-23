@@ -1,7 +1,7 @@
 
 const Course = require("../models/Course");
 
-// GET ALL COURSES
+
 const getCourses = async (req, res) => {
   try {
     const courses = await Course.find().sort({ createdAt: -1 });
@@ -15,7 +15,7 @@ const getCourses = async (req, res) => {
   }
 };
 
-// CREATE COURSE
+
 const createCourse = async (req, res) => {
   try {
     const {
@@ -74,7 +74,7 @@ const createCourse = async (req, res) => {
   }
 };
 
-// UPDATE COURSE
+
 const updateCourse = async (req, res) => {
   try {
     const {
@@ -132,7 +132,7 @@ const updateCourse = async (req, res) => {
   }
 };
 
-// DELETE COURSE
+
 const deleteCourse = async (req, res) => {
   try {
     const course = await Course.findById(req.params.id);
@@ -155,11 +155,11 @@ const deleteCourse = async (req, res) => {
       error: error.message
     });
   }
-};
+};  
 
 module.exports = {
   getCourses,
   createCourse,
   updateCourse,
   deleteCourse
-};
+}; 

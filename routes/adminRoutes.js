@@ -16,6 +16,12 @@ const {
   removeStudentFromBatch
 } = require("../controllers/adminController");
 
+
+const {
+  sendStudentEmail
+} = require("../controllers/emailController");
+
+
 const { verifyAdmin } = require("../middleware/adminMiddleware");
 
 router.get("/stats", verifyAdmin, getDashboardStats);
@@ -39,6 +45,12 @@ router.get("/batches/:id/students", verifyAdmin, getBatchStudents);
 router.put("/enrollments/move", verifyAdmin, moveStudentToBatch);
 
 router.put("/enrollments/remove", verifyAdmin, removeStudentFromBatch);
+
+
+
+router.post("/email/student/:studentId", verifyAdmin, sendStudentEmail);
+
+
 
 module.exports = router;
 
